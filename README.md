@@ -19,7 +19,7 @@ Headless [`tui-protocol`](https://github.com/egao1980/tui-protocol) backend: the
 - Keys, mouse, paste and focus are encoded by the emulator in its live modes, so the program receives exactly the bytes a real terminal would send.
 - `tui-wait-for` / `tui-wait-until` poll the screen. A program error is re-signalled from the waiting call.
 
-The tests run the same app on both emulators. They also check that `tui-protocol`'s renderer reproduces a canvas cell for cell in ghostty as well as in the pure-Lisp emulator.
+The tests run the same app on both emulators. They also check that `tui-protocol`'s renderer reproduces a canvas cell for cell in ghostty as well as in the pure-Lisp emulator. `tui-backend-terminal/widgets/tests` runs the widgets of `tui-protocol/widgets` on the pure-Lisp emulator.
 
 ## License
 
