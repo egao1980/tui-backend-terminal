@@ -81,6 +81,87 @@
       (ng (tp:terminal-mode (h:headless-tui-terminal tui) :bracketed-paste) name)
       (ng (tp:terminal-mode (h:headless-tui-terminal tui) :alt-screen-save-cursor-clear) name))))
 
+;;; BACKEND-WAKE (#3). The reads below ask for 5 s: one that returns at once
+;;; was woken, whatever the machine's load.
+
+(defun lisp-emulator ()
+  (funcall (cdr (assoc "lisp" *emulators* :test #'string=))))
+
+(defun wake-backend ()
+  (make-instance 'h:terminal-tui-backend
+                 :terminal (tp:make-terminal :cols 10 :rows 2 :backend (lisp-emulator))))
+
+(defun timed-read (backend &optional (timeout 5))
+  "→ (values octets seconds)"
+  (let* ((start (get-internal-real-time))
+         (octets (tui:backend-read backend :timeout timeout)))
+    (values octets (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+
+(deftest a-wake-ends-the-running-read
+  (let* ((b (wake-backend))
+         (waker (bt2:make-thread (lambda () (sleep 0.2) (tui:backend-wake b)))))
+    (multiple-value-bind (octets seconds) (timed-read b)
+      (ok (equalp octets #()) "empty, not end of input")
+      (ok (< 0.1 seconds 3) (format nil "returned after ~,3F s" seconds)))
+    (bt2:join-thread waker)))
+
+(deftest a-wake-before-the-read-is-kept
+  (let ((b (wake-backend)))
+    (loop repeat 3 do (tui:backend-wake b))
+    (multiple-value-bind (octets seconds) (timed-read b)
+      (ok (equalp octets #()))
+      (ok (< seconds 3) "the next read returns at once"))
+    (ok (>= (nth-value 1 (timed-read b 0.2)) 0.15) "several wakes count as one")))
+
+(deftest a-read-with-input-uses-up-the-wake
+  ;; A wake left over from it would make the next read look like a timeout, which
+  ;; cuts a half-received key short.
+  (let ((tui (h:make-headless-tui (make-instance 'app) :cols 30 :rows 6
+                                                       :terminal-backend (lisp-emulator))))
+    (h:tui-type tui "q")
+    (h:tui-result tui)
+    ;; The program is over; its backend still takes input.
+    (let ((b (h:headless-tui-backend tui)))
+      (h:tui-type tui "ab")
+      (tui:backend-wake b)
+      (ok (equalp (timed-read b) (map 'vector #'char-code "ab")) "input goes first")
+      (ok (>= (nth-value 1 (timed-read b 0.2)) 0.15) "the next read waits"))
+    (h:tui-stop tui)
+    (tui:backend-wake (h:headless-tui-backend tui))
+    (ok (null (timed-read (h:headless-tui-backend tui))) "a wake does not hide the end of input")))
+
+(defclass pinger () ((sent :initform nil :accessor pinger-sent)
+                     (delays :initform '() :accessor pinger-delays)))
+
+(defmethod tui:tui-init ((p pinger))
+  (values 0 (tui:task (lambda ()
+                        (dotimes (i 20 :done)
+                          (sleep 0.063)
+                          (tui:tui-send (list :ping (get-internal-real-time))))))))
+
+(defmethod tui:tui-update ((p pinger) model message)
+  (typecase message
+    ((eql :done) (values model :quit))
+    (cons (push (/ (- (get-internal-real-time) (second message))
+                   (/ internal-time-units-per-second 1000))
+                (pinger-delays p))
+          (values (1+ model) nil))
+    (t (values model nil))))
+
+(defmethod tui:tui-view ((p pinger) model canvas)
+  (tui:draw-text canvas 0 0 (format nil "~D" model)))
+
+(deftest a-sent-message-is-handled-without-the-poll
+  (let* ((pinger (make-instance 'pinger))
+         (tui (h:make-headless-tui pinger :cols 10 :rows 2 :terminal-backend (lisp-emulator))))
+    (ok (eql 20 (h:tui-result tui :timeout 30)))
+    (let* ((delays (sort (copy-list (pinger-delays pinger)) #'<))
+           (median (nth 10 delays)))
+      (format t "~&tui-send to tui-update, ms: min ~,2F median ~,2F max ~,2F~%"
+              (first delays) median (first (last delays)))
+      ;; The poll alone gives about 25 ms (0 to 50).
+      (ok (< median 15) (format nil "median ~,2F ms" median)))))
+
 ;;; The renderer, checked by both emulators (tui-protocol's own tests use only
 ;;; the pure-Lisp one).
 

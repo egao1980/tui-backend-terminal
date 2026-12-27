@@ -1,9 +1,10 @@
 (defsystem "tui-backend-terminal"
-  :version "0.1.1"
+  :version "0.2.0"
   :description "Headless tui-protocol backend on any terminal-protocol emulator: drive and inspect TUIs in tests"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("tui-protocol" "terminal-protocol" "bordeaux-threads")
+  :depends-on ((:version "tui-protocol" "0.5.0") ; BACKEND-WAKE
+               "terminal-protocol" "bordeaux-threads")
   :serial t
   :pathname "src"
   :components ((:file "package")
