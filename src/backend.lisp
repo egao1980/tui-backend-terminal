@@ -11,6 +11,8 @@
    (lock :initform (bt2:make-lock :name "headless-input") :reader %lock)
    (ready :initform (bt2:make-condition-variable) :reader %ready)
    (closed :initform nil :accessor %closed)
+   (woken :initform nil :accessor %woken
+          :documentation "True from BACKEND-WAKE until a read returns.")
    (writes :initform 0 :accessor %writes
            :documentation "Frames written so far; tests wait on it.")))
 
@@ -45,14 +47,27 @@
     (%push-input b replies)))
 
 (defmethod tui:backend-read ((b terminal-tui-backend) &key timeout)
+  "→ octets, an empty vector on timeout or after a wake, NIL at the end of input.
+Whatever makes the read return uses the wake up: the caller looks at its messages
+after every read, and a wake left over would make the next one look like a
+timeout."
+  (let ((deadline (+ (get-internal-real-time)
+                     (round (* (or timeout 1) internal-time-units-per-second)))))
+    (bt2:with-lock-held ((%lock b))
+      (loop
+        (let ((left (/ (- deadline (get-internal-real-time)) internal-time-units-per-second)))
+          (when (or (%input b) (%closed b) (%woken b) (<= left 0))
+            (setf (%woken b) nil)
+            (return (cond ((%input b)
+                           (apply #'concatenate '(simple-array (unsigned-byte 8) (*))
+                                  (shiftf (%input b) '())))
+                          ((%closed b) nil)
+                          (t (make-array 0 :element-type '(unsigned-byte 8))))))
+          (bt2:condition-wait (%ready b) (%lock b) :timeout left))))))
+
+(defmethod tui:backend-wake ((b terminal-tui-backend))
+  "End the current BACKEND-READ, or the next one when none is running."
   (bt2:with-lock-held ((%lock b))
-    (loop
-      (cond ((%input b)
-             (return (let ((all (%input b)))
-                       (setf (%input b) '())
-                       (apply #'concatenate '(simple-array (unsigned-byte 8) (*)) all))))
-            ((%closed b) (return nil))
-            (t (unless (bt2:condition-wait (%ready b) (%lock b) :timeout (or timeout 1))
-                 (unless (%input b)
-                   (return (if (%closed b) nil
-                               (make-array 0 :element-type '(unsigned-byte 8)))))))))))
+    (setf (%woken b) t)
+    (bt2:condition-notify (%ready b)))
+  nil)
