@@ -13,6 +13,8 @@
    (closed :initform nil :accessor %closed)
    (woken :initform nil :accessor %woken
           :documentation "True from BACKEND-WAKE until a read returns.")
+   (stopped :initform nil :accessor %stopped
+            :documentation "True from BACKEND-STOP until the next BACKEND-START.")
    (writes :initform 0 :accessor %writes
            :documentation "Frames written so far; tests wait on it.")))
 
@@ -29,9 +31,12 @@
 
 (defmethod tui:backend-start ((b terminal-tui-backend) &key alt-screen mouse)
   (declare (ignore alt-screen mouse))
+  (setf (%stopped b) nil)
   (tp:terminal-size (tui-backend-terminal-of b)))
 
-(defmethod tui:backend-stop ((b terminal-tui-backend)) nil)
+(defmethod tui:backend-stop ((b terminal-tui-backend))
+  (setf (%stopped b) t)
+  nil)
 
 (defmethod tui:backend-size ((b terminal-tui-backend))
   (bt2:with-lock-held ((%lock b))

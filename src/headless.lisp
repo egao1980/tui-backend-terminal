@@ -10,14 +10,25 @@
 
 (defun headless-tui-terminal (tui) (tui-backend-terminal-of (headless-tui-backend tui)))
 
+(defun open-headless-tui (&key (cols 80) (rows 24) terminal-backend)
+  "A fresh COLS × ROWS emulator from TERMINAL-BACKEND (default
+TERMINAL-PROTOCOL:*TERMINAL-BACKEND*), and no program: the caller runs the loop, on
+any thread, with the HEADLESS-TUI-BACKEND of the answer. → a HEADLESS-TUI for TUI-PRESS,
+TUI-SCREEN and the rest; input given before the loop starts is kept for it.
+TUI-HANG-UP ends the input. The model and an error of the program go to whoever runs
+the loop: TUI-RESULT and TUI-STOP wait for its end and answer NIL."
+  (%make-headless-tui
+   :backend (make-instance 'terminal-tui-backend
+                           :terminal (tp:make-terminal
+                                      :cols cols :rows rows
+                                      :backend (or terminal-backend tp:*terminal-backend*)))))
+
 (defun make-headless-tui (program &key (cols 80) (rows 24) terminal-backend mouse
-                                       (alt-screen t))
+                                    (alt-screen t))
   "Start PROGRAM on a fresh COLS × ROWS emulator from TERMINAL-BACKEND
 (default TERMINAL-PROTOCOL:*TERMINAL-BACKEND*). → a HEADLESS-TUI."
-  (let* ((term (tp:make-terminal :cols cols :rows rows
-                                 :backend (or terminal-backend tp:*terminal-backend*)))
-         (backend (make-instance 'terminal-tui-backend :terminal term))
-         (tui (%make-headless-tui :backend backend)))
+  (let* ((tui (open-headless-tui :cols cols :rows rows :terminal-backend terminal-backend))
+         (backend (headless-tui-backend tui)))
     (setf (headless-tui-thread tui)
           (bt2:make-thread
            (lambda ()
@@ -30,7 +41,11 @@
     (tui-wait-until tui (lambda () (plusp (%writes backend))))
     tui))
 
-(defun tui-running-p (tui) (not (headless-tui-done tui)))
+(defun tui-running-p (tui)
+  "False once the program's loop has ended."
+  (not (if (headless-tui-thread tui)
+           (headless-tui-done tui)
+           (%stopped (headless-tui-backend tui)))))
 
 (defun %with-terminal (tui function)
   (let ((b (headless-tui-backend tui)))
@@ -100,17 +115,21 @@ program's error if it died."
                        :timeout timeout)
        t))
 
+(defun tui-hang-up (tui)
+  "End the input, as a terminal that is closed does: the loop reads what is left and
+ends. Does not wait. → TUI."
+  (%close-input (headless-tui-backend tui))
+  tui)
+
 (defun tui-stop (tui &key (timeout 5))
   "End input and wait for the program. → its final model (or re-signal its
 error). The emulator is closed."
-  (%close-input (headless-tui-backend tui))
-  (tui-wait-until tui (lambda () (headless-tui-done tui)) :timeout timeout)
-  (when (headless-tui-error tui) (error (headless-tui-error tui)))
-  (tp:terminal-close (headless-tui-terminal tui))
-  (headless-tui-result tui))
+  (tui-hang-up tui)
+  (prog1 (tui-result tui :timeout timeout)
+    (tp:terminal-close (headless-tui-terminal tui))))
 
 (defun tui-result (tui &key (timeout 5))
   "Wait for the program to finish on its own (e.g. after a quit key). → model."
-  (tui-wait-until tui (lambda () (headless-tui-done tui)) :timeout timeout)
+  (tui-wait-until tui (lambda () (not (tui-running-p tui))) :timeout timeout)
   (when (headless-tui-error tui) (error (headless-tui-error tui)))
   (headless-tui-result tui))

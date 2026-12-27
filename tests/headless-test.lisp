@@ -81,6 +81,53 @@
       (ng (tp:terminal-mode (h:headless-tui-terminal tui) :bracketed-paste) name)
       (ng (tp:terminal-mode (h:headless-tui-terminal tui) :alt-screen-save-cursor-clear) name))))
 
+;;; OPEN-HEADLESS-TUI (#2): the caller starts the loop.
+
+(defun run-open (tui &rest options)
+  "RUN-TUI an APP on TUI's backend, on this thread. → the final model."
+  (apply #'tui:run-tui (make-instance 'app) :backend (h:headless-tui-backend tui) options))
+
+(deftest the-caller-runs-the-loop
+  (do-emulators (name backend)
+    (let* ((tui (h:open-headless-tui :cols 30 :rows 8 :terminal-backend backend))
+           (loop-thread (bt2:make-thread (lambda () (run-open tui :mouse t)) :name "caller loop")))
+      (ok (h:tui-wait-for tui "count 0") name)
+      (h:tui-type tui "++")
+      (ok (h:tui-wait-for tui "count 2") name)
+      (h:tui-press tui :arrow-up)
+      (ok (h:tui-wait-for tui "key arrow-up") name)
+      (ok (h:tui-running-p tui) name)
+      (h:tui-hang-up tui)
+      (ok (= 2 (model-count (bt2:join-thread loop-thread))) name)
+      (ng (h:tui-running-p tui) name))))
+
+(deftest input-given-before-the-loop
+  (testing "one thread is enough: the input, its end, then the loop"
+    (do-emulators (name backend)
+      (let ((tui (h:open-headless-tui :cols 30 :rows 8 :terminal-backend backend)))
+        (h:tui-type tui "+++")
+        (h:tui-hang-up tui)
+        (ok (= 3 (model-count (run-open tui :alt-screen nil))) name)
+        (ok (search "count 3" (format nil "~{~a~}" (h:tui-screen tui))) name)))))
+
+(deftest stopping-a-loop-of-the-caller
+  (do-emulators (name backend)
+    (let* ((tui (h:open-headless-tui :cols 30 :rows 8 :terminal-backend backend))
+           (loop-thread (bt2:make-thread (lambda () (run-open tui)) :name "caller loop")))
+      (h:tui-wait-for tui "count 0")
+      (let ((start (get-internal-real-time)))
+        (ok (null (h:tui-stop tui)) name)
+        (ok (< (- (get-internal-real-time) start) (* 4 internal-time-units-per-second))
+            "the end of the loop is seen, not the timeout"))
+      (ok (= 0 (model-count (bt2:join-thread loop-thread))) "the model is the caller's"))))
+
+(deftest an-error-in-a-loop-of-the-caller
+  (do-emulators (name backend)
+    (let ((tui (h:open-headless-tui :cols 30 :rows 6 :terminal-backend backend)))
+      (h:tui-press tui :x :text "x" :modifiers '(:ctrl))
+      (ok (signals (run-open tui) 'simple-error) name)
+      (ng (h:tui-running-p tui) name))))
+
 ;;; BACKEND-WAKE (#3). The reads below ask for 5 s: one that returns at once
 ;;; was woken, whatever the machine's load.
 

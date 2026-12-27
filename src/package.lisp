@@ -5,4 +5,4 @@
            #:headless-tui #:make-headless-tui #:headless-tui-terminal #:headless-tui-backend
            #:tui-press #:tui-type #:tui-paste #:tui-click #:tui-focus #:tui-resize
            #:tui-screen #:tui-snapshot #:tui-wait-for #:tui-wait-until #:tui-stop
-           #:tui-result #:tui-running-p))
+           #:tui-result #:tui-running-p #:open-headless-tui #:tui-hang-up))
